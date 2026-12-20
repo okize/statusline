@@ -14,7 +14,7 @@ _Note: the screenshot above is generated from [mock json data](examples/stdin-pa
 
 **Line 2:** Context window gradient bar with a grey bracketed percentage (`[42%]`), then a grey prompt-cache badge: `[cache 3:42 PM]` while the cache is warm, showing when it goes cold, and `[cache cold]` after • grey session time (wall clock, as of the last update) • lines added/removed (green/red, whole session) • bracketed grey cache hit rate and output tokens of the most recent API call (`■■■■… [42%] [cache 3:42 PM] • 1h 12m • (+156 −23) • [99% / 528]`). The cache badge is hidden until Claude Code reports cache activity (v2.1.251+). The time segment drops when Claude Code sends no figure for it; the lines segment drops when either lines count is missing. Before the first API call the bar is dim and the numbers are `--` placeholders.
 
-**Line 3:** Current directory, or worktree tag (`[wt:name]`) in place of the directory when inside a git worktree • git branch with ahead/behind counts vs upstream (`↑N ↓M`, only when non-zero) • pull request badge (`PR #N (state)`, clickable, only when the branch has an open PR) • Shortcut ticket link (if branch matches `sc-#####`) and staged/unstaged file counts with insertion/deletion stats • time of the last commit
+**Line 3:** Current directory, or worktree tag (`[wt:name]`) in place of the directory when inside a git worktree • git branch with ahead/behind counts vs upstream (`↑N ↓M`, only when non-zero) • pull request badge (`PR #N (state)`, clickable, only when the branch has an open PR) • Shortcut ticket link (if branch matches `sc-#####`) • staged/unstaged file counts with insertion/deletion stats • time of the last commit
 
 Segments are separated by ` • ` throughout. The `statusline git <dir>` subcommand is the one exception to the line-3 ordering: it keeps the sync time attached to the branch on its first line.
 
@@ -45,32 +45,32 @@ flowchart TB
 
     subgraph WorkspaceLine["Workspace line"]
         direction LR
-        LocationTag["LocationTag<br/>~/src/statusline"] -- "•" --> BranchSegment["BranchSegment<br/>main ↑1 ↓2"] -- "•" --> PRBadge["PRBadge<br/>PR #4 (pending)"] -- "•" --> ChangeStats["TicketLink + ChangeStats<br/>sc-123 • Unstaged: 7"] -- "•" --> SyncAge["SyncAge<br/>synced 44s ago"]
+        LocationTag["LocationTag<br/>~/src/statusline"] -- "•" --> BranchSegment["BranchSegment<br/>main ↑1 ↓2"] -- "•" --> PRBadge["PRBadge<br/>PR #4 (pending)"] -- "•" --> TicketLink["TicketLink<br/>Shortcut: sc-123"] -- "•" --> ChangeStats["ChangeStats<br/>Unstaged: 7"] -- "•" --> SyncAge["SyncAge<br/>synced 44s ago"]
     end
 
     ModelLine ~~~ UsageLine ~~~ WorkspaceLine
 ```
 
-Every segment maps to exactly one producer:
+Every segment maps to exactly one producer. Each line is one function that lists its producers in order: `buildModelLine`, `buildUsageLine`, `buildWorkspaceLine`.
 
 | Segment | Parts | Produced by | Omitted when |
 |---------|-------|-------------|--------------|
-| `ModelName` | — | `renderMain` (`in.ModelName`) | never |
-| `EffortBadge` | — | `renderMain` (`effortDisplay`) | the model doesn't support effort |
-| `FastBadge` | — | `renderMain` (`fastDisplay`) | `fast_mode` is false or absent |
-| `ContextGauge` | gradient bar, `PercentLabel` | `buildContextDisplay` | never — renders a dim skeleton pre-first-call |
+| `ModelName` | `EffortBadge`, `FastBadge` | `buildModelName` | never |
+| `EffortBadge` | — | `buildModelName` | the model doesn't support effort |
+| `FastBadge` | — | `buildModelName` | `fast_mode` is false or absent |
+| `ContextGauge` | gradient bar, `PercentLabel`, `CacheBadge` | `buildContextBar`, with the cache badge added by `buildContextGauge` | never — renders a dim skeleton pre-first-call |
 | `CacheBadge` | — | `buildCacheBadge` | `prompt_cache` is absent (before the first API response, or Claude Code older than v2.1.251) or `caching_observed` is not true |
-| `RateWindow` | `UsagePercent`, `ResetTime` badge | `rateSegment`, grouped by `buildRateDisplay` | API-key users (no `rate_limits`); each window independently. The `ResetTime` badge alone is dropped when `resets_at` is absent |
-| `SessionCost` | — | `renderMain` (`costDisplay`) | `cost.total_cost_usd` is absent/null |
-| `SessionTime` | — | `buildUsageGroup` (`formatDuration`) | `cost.total_duration_ms` is absent/null |
-| `LinesChanged` | — | `buildUsageGroup` | either lines field is absent |
-| `CacheOutPair` | `CacheRate`, `OutputCount` joined by ` / ` | `buildUsageGroup` | never — `--` placeholders pre-first-call |
-| `LocationTag` | — | `collapseHome` + `truncateMiddle`; the `WorktreeTag` variant in `renderMain` | never |
-| `BranchSegment` | `BranchName`, `AheadBehind` | `renderGitLines` (`gitBranch` + `gitAheadBehind`) | non-repo (replaced by `not a git repo`) |
+| `RateWindow` | `UsagePercent`, `ResetTime` badge | `buildRateWindow`, grouped by `buildRateWindows` | API-key users (no `rate_limits`); each window independently. The `ResetTime` badge alone is dropped when `resets_at` is absent |
+| `SessionCost` | — | `buildSessionCost` | `cost.total_cost_usd` is absent/null |
+| `SessionTime` | — | `buildSessionTime` | `cost.total_duration_ms` is absent/null |
+| `LinesChanged` | — | `buildLinesChanged` | either lines field is absent |
+| `CacheOutPair` | `CacheRate`, `OutputCount` joined by ` / ` | `buildCacheOutPair` | never — `--` placeholders pre-first-call |
+| `LocationTag` | — | `buildLocation` (directory, or the `WorktreeTag` variant) | never |
+| `BranchSegment` | `BranchName`, `AheadBehind` | `readGit` (`gitBranch` + `gitAheadBehind`) | non-repo (replaced by `not a git repo`) |
 | `PRBadge` | `PRNumber`, `ReviewState` | `buildPRBadge` | no open PR |
-| `TicketLink` | — | `detectTicket` | no tracker matches the branch |
-| `ChangeStats` | `StagedStat`, `UnstagedStat` | `gitChangeStats` | non-repo; a clean tree renders `No pending changes` |
-| `SyncAge` | — | `gitSyncStatus` | non-repo |
+| `TicketLink` | — | `buildTicketLink` | no tracker matches the branch, or its org is not set |
+| `ChangeStats` | `StagedStat`, `UnstagedStat` | `gitChangeStats` (`changeStat` per side) | non-repo; a clean tree renders `No pending changes` |
+| `SyncAge` | — | `gitSyncAge` | non-repo |
 
 Two structural rules follow from the vocabulary:
 
@@ -84,13 +84,15 @@ A single Go binary: a thin `main.go` that calls into the `internal/statusline` p
 | File | Purpose |
 |------|---------|
 | `main.go` | Entry point (`package main`). Reads stdin/args and `COLUMNS`, calls `statusline.Render`/`RenderGit`, prints the result. |
-| `internal/statusline/statusline.go` | Exported API: `Render` (full status) and `RenderGit` (the two git lines). |
-| `internal/statusline/input.go`, `types.go` | JSON decode and the optional/nullable-field defaulting. |
-| `internal/statusline/render.go` | Line 1 (model, effort/fast badges, rate limits, cost), line 2 (context bar, cache badge, usage group), and line 3's location/worktree tag and PR badge. All segments join with ` • `. |
-| `internal/statusline/git.go` | Git helper: branch, ahead/behind, sync age, change stats. Shells out to `git`. |
-| `internal/statusline/ticket.go` | Ticket-tracker detection (currently Shortcut) from branch names. |
-| `internal/statusline/ansi.go` | ANSI palette, context gradient, and display helpers (`truncateMiddle`, token/reset/duration formatting). |
-| `*_test.go` | Test suite. Run with `go test ./...`; exits non-zero on failure. |
+| `internal/statusline/statusline.go` | Exported API: `Render` (decodes the payload and stacks the three lines) and `RenderGit` (the two git lines). |
+| `internal/statusline/input.go` | The stdin payload, decoded straight into one struct, and the facts derived from it. |
+| `internal/statusline/model_line.go` | Line 1: model name with effort/fast badges, rate windows, session cost. |
+| `internal/statusline/usage_line.go` | Line 2: context bar with the cache badge, session time, lines changed, cache/out pair. |
+| `internal/statusline/workspace_line.go` | Line 3: location or worktree tag and PR badge, placed among the git segments. |
+| `internal/statusline/git.go` | Line 3's git segments: branch with ahead/behind, change stats, sync age. Shells out to `git`. |
+| `internal/statusline/ticket.go` | Ticket link (currently Shortcut) from the branch name. |
+| `internal/statusline/style.go` | What every segment shares: palette, `joinSegments`, badge shapes, links, width truncation, clock times. |
+| `*_test.go` | Test suite, one test file per source file. Run with `go test ./...`; exits non-zero on failure. |
 
 ## Docs
 

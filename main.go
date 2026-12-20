@@ -12,11 +12,7 @@ import (
 // columnsFromEnv reads the terminal width Claude Code exports as COLUMNS.
 // Returns 0 (meaning "no truncation") when unset, non-numeric, or non-positive.
 func columnsFromEnv() int {
-	v := os.Getenv("COLUMNS")
-	if v == "" {
-		return 0
-	}
-	n, err := strconv.Atoi(v)
+	n, err := strconv.Atoi(os.Getenv("COLUMNS"))
 	if err != nil || n <= 0 {
 		return 0
 	}
@@ -26,8 +22,6 @@ func columnsFromEnv() int {
 func main() {
 	cols := columnsFromEnv()
 
-	// `statusline git <dir>` prints the two git lines (parity with the old
-	// statusline-git.sh); no args reads the JSON payload from stdin.
 	if len(os.Args) > 1 && os.Args[1] == "git" {
 		cwd := ""
 		if len(os.Args) > 2 {

@@ -7,9 +7,10 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
-// --- assertions (mirror tests/run-tests.sh) ---
+// --- assertions ---
 
 func assertContains(t *testing.T, desc, haystack, needle string) {
 	t.Helper()
@@ -32,44 +33,54 @@ func assertEqual(t *testing.T, desc, actual, expected string) {
 	}
 }
 
-// stripANSI removes SGR color escapes so assertions can check text placement
-// across color boundaries. Matches the sed in run-tests.sh (only \x1b[...m).
 var sgrRE = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
+// stripANSI removes SGR color escapes (only \x1b[...m) so assertions can check
+// text placement across color boundaries.
 func stripANSI(s string) string { return sgrRE.ReplaceAllString(s, "") }
 
-// --- statusline-main.sh invocation ---
+// --- rendering ---
 
-// run parses a JSON payload and renders the full status output, mirroring
-// `echo "$payload" | statusline-main.sh` with COLUMNS set (columns>0) or unset
-// (columns==0).
+// run renders the full status block for a JSON payload. columns 0 means
+// COLUMNS is unset.
 func run(t *testing.T, jsonStr string, columns int) string {
 	t.Helper()
-	in, err := parseInput([]byte(jsonStr))
+	out, err := Render([]byte(jsonStr), columns)
 	if err != nil {
-		t.Fatalf("parseInput: %v", err)
+		t.Fatalf("Render: %v", err)
 	}
-	return renderMain(in, columns)
+	return out
 }
 
-// renderLines renders the full status and splits it into its content lines,
-// dropping the leading blank line and the trailing newline. Layout tests assert
-// on line placement, so they need the lines individually rather than as one
-// contains-checkable blob.
+// renderLines renders the status block and returns its three content lines,
+// for tests that assert which line a segment sits on.
 func renderLines(t *testing.T, jsonStr string, columns int) []string {
 	t.Helper()
 	out := run(t, jsonStr, columns)
 	return strings.Split(strings.Trim(out, "\n"), "\n")
 }
 
-// gitLines renders the two git lines joined with a newline, so contains-checks
-// that span both lines work like the bash `out` variable did.
+// gitLines renders the two git subcommand lines joined with a newline, so one
+// contains-check can span both.
 func gitLines(cwd string, columns int) string {
 	l1, l2 := RenderGit(cwd, columns)
 	return l1 + "\n" + l2
 }
 
-// --- git fixtures (mirror run-tests.sh helpers) ---
+// pinLocalUTC forces time.Local to UTC for the duration of a test so anything
+// rendered in the local zone is timezone-independent. t.Setenv("TZ", ...) is not
+// enough — the time package resolves time.Local once, at first use.
+func pinLocalUTC(t *testing.T) {
+	t.Helper()
+	saved := time.Local
+	time.Local = time.UTC
+	t.Cleanup(func() { time.Local = saved })
+}
+
+// 1788000000 is 2026-08-29T10:40:00Z.
+const testResetEpoch = 1788000000
+
+// --- git fixtures ---
 
 func gitRun(t *testing.T, dir string, env []string, args ...string) string {
 	t.Helper()
@@ -95,9 +106,9 @@ func gitInit(t *testing.T, dir string) {
 	gitRun(t, dir, nil, "init", "-q")
 }
 
-// gitCommit commits with a fixed identity and no dependency on global config,
-// matching git_commit() in run-tests.sh. env may carry GIT_AUTHOR_DATE /
-// GIT_COMMITTER_DATE for dated commits.
+// gitCommit commits with a fixed identity, so it does not depend on the
+// machine's git config. env may carry GIT_AUTHOR_DATE / GIT_COMMITTER_DATE for
+// dated commits.
 func gitCommit(t *testing.T, dir, msg string, env []string) {
 	t.Helper()
 	gitRun(t, dir, env,
@@ -105,7 +116,7 @@ func gitCommit(t *testing.T, dir, msg string, env []string) {
 		"commit", "-q", "--allow-empty", "-m", msg)
 }
 
-// --- payload builders (mirror the payload functions in run-tests.sh) ---
+// --- payloads shared by several test files ---
 
 func contextPayload(cwd string, pct int) string {
 	return fmt.Sprintf(`{"model":{"display_name":"Test"},"workspace":{"current_dir":%q},"context_window":{"context_window_size":200000,"used_percentage":%d,"current_usage":{"input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":10}}}`, cwd, pct)
@@ -119,8 +130,8 @@ func cachePayload(cwd string) string {
 	return fmt.Sprintf(`{"model":{"display_name":"Test"},"workspace":{"current_dir":%q},"context_window":{"context_window_size":200000,"used_percentage":50,"current_usage":{"input_tokens":1000,"cache_creation_input_tokens":9000,"cache_read_input_tokens":90000,"output_tokens":10}}}`, cwd)
 }
 
-func effortPayload(cwd string) string {
-	return fmt.Sprintf(`{"model":{"display_name":"Test"},"workspace":{"current_dir":%q},"context_window":{"context_window_size":200000,"used_percentage":10,"current_usage":{"input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":10}},"effort":{"level":"xhigh"}}`, cwd)
+func costPayload(cwd string, cost float64) string {
+	return fmt.Sprintf(`{"model":{"display_name":"Test"},"workspace":{"current_dir":%q},"context_window":{"context_window_size":200000,"used_percentage":50,"current_usage":{"input_tokens":1000,"cache_creation_input_tokens":9000,"cache_read_input_tokens":90000,"output_tokens":10}},"cost":{"total_cost_usd":%g}}`, cwd, cost)
 }
 
 // layoutPayload carries usage, both rate-limit windows (with reset times), an
@@ -128,14 +139,4 @@ func effortPayload(cwd string) string {
 // single render exercises every segment the three-line layout places.
 func layoutPayload(cwd string) string {
 	return fmt.Sprintf(`{"model":{"display_name":"Test"},"workspace":{"current_dir":%q},"context_window":{"context_window_size":200000,"used_percentage":50,"current_usage":{"input_tokens":1000,"cache_creation_input_tokens":9000,"cache_read_input_tokens":90000,"output_tokens":613}},"rate_limits":{"five_hour":{"used_percentage":24,"resets_at":1788000000},"seven_day":{"used_percentage":41,"resets_at":1788400000}},"effort":{"level":"medium"},"prompt_cache":{"warm":false,"caching_observed":true,"expires_at":null},"cost":{"total_cost_usd":13.23,"total_duration_ms":4320000},"pr":{"number":1234,"url":"https://github.com/okize/statusline/pull/1234","review_state":"pending"}}`, cwd)
-}
-
-// ratePayloadWithReset is ratePayload plus a resets_at, so the reset-time badge
-// renders.
-func ratePayloadWithReset(cwd string, pct int) string {
-	return fmt.Sprintf(`{"model":{"display_name":"Test"},"workspace":{"current_dir":%q},"context_window":{"context_window_size":200000,"used_percentage":50,"current_usage":{"input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":10}},"rate_limits":{"five_hour":{"used_percentage":%d,"resets_at":1788000000}}}`, cwd, pct)
-}
-
-func ratePayload(cwd string, pct int) string {
-	return fmt.Sprintf(`{"model":{"display_name":"Test"},"workspace":{"current_dir":%q},"context_window":{"context_window_size":200000,"used_percentage":50,"current_usage":{"input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":10}},"rate_limits":{"five_hour":{"used_percentage":%d}}}`, cwd, pct)
 }
