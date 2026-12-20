@@ -5,32 +5,17 @@ import (
 	"regexp"
 )
 
-var scRE = regexp.MustCompile(`sc-[0-9]+`)
-var digitsRE = regexp.MustCompile(`[0-9]+`)
+var shortcutStoryRE = regexp.MustCompile(`sc-([0-9]+)`)
 
-// detectTicket maps a branch name to a ticket link, chaining detectTicket<Name>
-// functions; first match wins. Returns (label, text, url), or all-empty when no
-// tracker matches. To add a tracker (Linear, Asana, ...), write a new detector
-// and add it to the chain.
-func detectTicket(branch string) (label, text, url string) {
-	if l, t, u := detectTicketShortcut(branch); u != "" {
-		return l, t, u
-	}
-	return "", "", ""
-}
-
-// detectTicketShortcut links branches containing sc-##### to a Shortcut story.
-// Shortcut deep links require an org slug, read from the STATUSLINE_SHORTCUT_ORG
-// environment variable; with no org set, no link is produced.
-func detectTicketShortcut(branch string) (label, text, url string) {
-	match := scRE.FindString(branch)
-	if match == "" {
-		return "", "", ""
-	}
+// buildTicketLink links a branch named after a Shortcut story (sc-12345) to
+// that story. Shortcut URLs need the org slug from STATUSLINE_SHORTCUT_ORG;
+// without it there is no link. Pass the full branch name, never the truncated
+// one.
+func buildTicketLink(branch string) string {
+	m := shortcutStoryRE.FindStringSubmatch(branch)
 	org := os.Getenv("STATUSLINE_SHORTCUT_ORG")
-	if org == "" {
-		return "", "", ""
+	if m == nil || org == "" {
+		return ""
 	}
-	num := digitsRE.FindString(match)
-	return "Shortcut", match, "https://app.shortcut.com/" + org + "/story/" + num
+	return "Shortcut: " + paint(linkBlue, " "+hyperlink("https://app.shortcut.com/"+org+"/story/"+m[1], m[0]))
 }
