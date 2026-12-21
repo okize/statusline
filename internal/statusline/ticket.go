@@ -7,10 +7,8 @@ import (
 
 var shortcutStoryRE = regexp.MustCompile(`sc-([0-9]+)`)
 
-// buildTicketLink links a branch named after a Shortcut story (sc-12345) to
-// that story. Shortcut URLs need the org slug from STATUSLINE_SHORTCUT_ORG;
-// without it there is no link. Pass the full branch name, never the truncated
-// one.
+// buildTicketLink: Shortcut story URLs need the org slug, which the branch name
+// does not carry. Pass the full branch name, never the truncated one.
 func buildTicketLink(branch string) string {
 	m := shortcutStoryRE.FindStringSubmatch(branch)
 	org := os.Getenv("STATUSLINE_SHORTCUT_ORG")

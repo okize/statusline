@@ -73,9 +73,6 @@ type rateWindow struct {
 type jsonInt int64
 
 func (n *jsonInt) UnmarshalJSON(b []byte) error {
-	if string(b) == "null" {
-		return nil
-	}
 	var f float64
 	if err := json.Unmarshal(b, &f); err != nil {
 		return err
@@ -85,15 +82,6 @@ func (n *jsonInt) UnmarshalJSON(b []byte) error {
 }
 
 func (n jsonInt) String() string { return strconv.FormatInt(int64(n), 10) }
-
-func parseInput(data []byte) (*payload, error) {
-	in := &payload{}
-	in.ContextWindow.ContextWindowSize = 200000 // kept when the key is absent or null
-	if err := json.Unmarshal(data, in); err != nil {
-		return nil, err
-	}
-	return in, nil
-}
 
 // reported is false while current_usage is null. Null decodes to all zeros, so
 // an explicit all-zero object reads as not reported too.

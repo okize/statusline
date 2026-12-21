@@ -1,7 +1,6 @@
 package statusline
 
 import (
-	"strconv"
 	"strings"
 	"time"
 )
@@ -26,8 +25,8 @@ const (
 	reset      = "\x1b[0m"
 )
 
-// joinSegments joins the segments of a line with " • ", dropping empty ones so
-// an absent segment leaves no dangling separator.
+// joinSegments drops empty segments, so an absent one leaves no dangling
+// separator.
 func joinSegments(segments ...string) string {
 	var present []string
 	for _, s := range segments {
@@ -40,55 +39,39 @@ func joinSegments(segments ...string) string {
 
 func paint(color, s string) string { return color + s + reset }
 
-// fgRGB is the 24-bit truecolor foreground sequence for an RGB triple.
-func fgRGB(c [3]int) string {
-	return "\x1b[38;2;" + strconv.Itoa(c[0]) + ";" + strconv.Itoa(c[1]) + ";" + strconv.Itoa(c[2]) + "m"
-}
-
-// badge is a bracketed badge with no fill: brackets and text all light grey,
-// so it reads as quiet detail.
+// badge has no fill, so it reads as quiet detail.
 func badge(text string) string { return paint(lightGrey, "["+text+"]") }
 
-// filledBadge is a bracketed badge with a muted fill between light-grey
-// brackets. Each badge keeps one fixed fill, so it reads as a label and never
+// filledBadge keeps one fixed fill per badge, so it reads as a label and never
 // as a severity signal.
 func filledBadge(text, fill string) string {
 	return lightGrey + "[" + fill + text + lightGrey + "]" + reset
 }
 
-// hyperlink makes text a clickable OSC 8 terminal link to url.
+// hyperlink is an OSC 8 terminal link.
 func hyperlink(url, text string) string {
 	return "\x1b]8;;" + url + "\a" + text + "\x1b]8;;\a"
 }
 
-// fitColumns middle-truncates s to columns/share characters, never fewer than
-// floor. columns is 0 when Claude Code did not report a width; s then stays
-// whole. Call it on plain text only, before any color codes.
+// fitColumns gives s columns/share runes of a terminal columns wide, never
+// fewer than floor, cutting the middle so both ends stay readable. It counts
+// runes, not display columns, as the original bash did. columns <= 0 means
+// Claude Code reported no width. Pass plain text: color codes would count as
+// runes and could be cut in half.
 func fitColumns(s string, columns, share, floor int) string {
-	if columns <= 0 {
-		return s
-	}
-	return truncateMiddle(s, max(columns/share, floor))
-}
-
-// truncateMiddle shortens s to at most limit runes, replacing the middle with
-// "…" so both ends stay readable. It counts runes, not display columns, as the
-// original bash did.
-func truncateMiddle(s string, limit int) string {
+	limit := max(columns/share, floor)
 	r := []rune(s)
-	if len(r) <= limit || limit < 5 {
+	if columns <= 0 || len(r) <= limit {
 		return s
 	}
-	keep := limit - 1
-	head := (keep + 1) / 2
-	tail := keep - head
+	head := limit / 2
+	tail := limit - 1 - head
 	return string(r[:head]) + "…" + string(r[len(r)-tail:])
 }
 
-// clockLayout is a time of day, shared by the 5h reset badge and the cache
-// badge.
 const clockLayout = "3:04 PM"
 
+// localTime renders Claude Code's epoch-seconds timestamps in the local zone.
 func localTime(epoch int64, layout string) string {
 	return time.Unix(epoch, 0).Format(layout)
 }

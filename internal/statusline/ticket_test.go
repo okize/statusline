@@ -1,34 +1,17 @@
 package statusline
 
-import (
-	"path/filepath"
-	"testing"
-)
+import "testing"
 
-// Shortcut detection must use the full branch name, not the truncated display,
-// and build the link from the configured org.
-func TestShortcutDetection(t *testing.T) {
+func TestTicketLink(t *testing.T) {
+	repo := newRepo(t)
+	gitRun(t, repo, "checkout", "-q", "-b", "feature/sc-54321-a-long-description-of-the-work")
+
 	t.Setenv("STATUSLINE_SHORTCUT_ORG", "acme")
-	repo := filepath.Join(t.TempDir(), "repo")
-	gitInit(t, repo)
-	gitCommit(t, repo, "base", nil)
-	scBranch := "feature/sc-54321-very-long-description-of-the-work"
-	gitRun(t, repo, nil, "checkout", "-q", "-b", scBranch)
+	assertEqual(t, "the displayed branch is cut", stripANSI(gitLine(t, repo, 60, 0)), "feature…he-work • synced 0s ago")
+	assertEqual(t, "the story comes from the full branch", stripANSI(gitLine(t, repo, 60, 1)), "Shortcut:  sc-54321 • No pending changes")
+	assertContains(t, "the link is in the org", gitLine(t, repo, 60, 1),
+		"\x1b]8;;https://app.shortcut.com/acme/story/54321\asc-54321\x1b]8;;\a")
 
-	_, l2 := RenderGit(repo, 60)
-	assertContains(t, "Shortcut link built from full branch when display truncated",
-		l2, "app.shortcut.com/acme/story/54321")
-}
-
-// With no org configured, an sc- branch produces no ticket link.
-func TestShortcutNoOrgNoLink(t *testing.T) {
 	t.Setenv("STATUSLINE_SHORTCUT_ORG", "")
-	repo := filepath.Join(t.TempDir(), "repo")
-	gitInit(t, repo)
-	gitCommit(t, repo, "base", nil)
-	gitRun(t, repo, nil, "checkout", "-q", "-b", "feature/sc-54321-work")
-
-	_, l2 := RenderGit(repo, 0)
-	assertNotContains(t, "no Shortcut link when org unset", l2, "app.shortcut.com")
-	assertContains(t, "clean repo shows no pending changes", l2, "No pending changes")
+	assertEqual(t, "no org, no link", stripANSI(gitLine(t, repo, 0, 1)), "No pending changes")
 }

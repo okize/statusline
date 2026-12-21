@@ -1,108 +1,59 @@
 package statusline
 
-import (
-	"fmt"
-	"path/filepath"
-	"testing"
-)
+import "testing"
 
-// Render and RenderGit are the exported API main calls. A malformed payload
-// must return an error, so main prints nothing rather than a broken line.
-func TestExportedAPI(t *testing.T) {
-	tmp := t.TempDir()
+const bar = "■■■■■■■■■■■■■■■■■■■■"
 
-	out, err := Render([]byte(contextPayload(tmp, 10)), 0)
-	if err != nil {
-		t.Fatalf("Render: %v", err)
-	}
-	assertContains(t, "Render produces the model line", out, "Test")
-	assertContains(t, "Render output starts with a blank line", out[:1], "\n")
-
-	if _, err := Render([]byte(`{"model":`), 0); err == nil {
-		t.Error("Render should return an error on malformed JSON")
-	}
-
-	repo := filepath.Join(t.TempDir(), "r")
-	gitInit(t, repo)
-	gitCommit(t, repo, "base", nil)
-	l1, l2 := RenderGit(repo, 0)
-	assertContains(t, "RenderGit line 1 has the branch and sync age", l1, "synced")
-	assertEqual(t, "RenderGit line 2 is empty on a clean tree", stripANSI(l2), "No pending changes")
-}
-
-// The three-line contract: line 1 is model + effort + rate-limit windows +
-// cost, line 2 is the context bar + cache badge + time + cache/out, line 3 is
-// location + git + PR/stats.
+// The three-line contract, with every segment present.
 func TestLineLayout(t *testing.T) {
-	tmp := t.TempDir()
-	lines := renderLines(t, layoutPayload(tmp), 0)
+	l := plainLines(t, render(t, `{
+	  "workspace": {"current_dir": "/nonexistent/project"},
+	  "effort": {"level": "medium"},
+	  "fast_mode": true,
+	  "rate_limits": {"five_hour": {"used_percentage": 24, "resets_at": 1788000000},
+	                  "seven_day": {"used_percentage": 41, "resets_at": 1788400000}},
+	  "context_window": {"current_usage": {"output_tokens": 613}},
+	  "prompt_cache": {"warm": false, "caching_observed": true, "expires_at": null},
+	  "cost": {"total_cost_usd": 13.23, "total_duration_ms": 4320000,
+	           "total_lines_added": 156, "total_lines_removed": 23},
+	  "pr": {"number": 1234, "url": "https://github.com/okize/statusline/pull/1234", "review_state": "pending"}
+	}`))
 
-	if len(lines) != 3 {
-		t.Fatalf("expected 3 content lines, got %d: %q", len(lines), lines)
-	}
-	line1, line2, line3 := stripANSI(lines[0]), stripANSI(lines[1]), stripANSI(lines[2])
-
-	assertContains(t, "rate windows follow the effort badge on line 1", line1, "Test [medium] • 24% 5h [")
-	assertContains(t, "7d window sits on line 1", line1, "41% 7d [")
-	assertContains(t, "cost ends line 1", line1+"\n", "] • $13.23\n")
-	assertNotContains(t, "context bar leaves line 1", line1, "■")
-
-	assertContains(t, "line 2 leads with the context bar and cache badge", line2,
-		"■■■■■■■■■■■■■■■■■■■■ [50%] [cache cold] • 1h 12m • [90% / 613]")
-	assertNotContains(t, "rate limits leave line 2", line2, "5h")
-	assertNotContains(t, "cost leaves line 2", line2, "$")
-
-	assertContains(t, "line 3 keeps the location", line3, tmp)
-	assertContains(t, "git line merges into line 3", line3, "not a git repo")
-	assertContains(t, "PR badge merges into line 3", line3, "PR #1234")
-
-	for i, line := range []string{line1, line2, line3} {
-		assertNotContains(t, fmt.Sprintf("line %d separates with bullets, not pipes", i+1), line, "|")
-	}
+	assertEqual(t, "model line", l[0], "Test [medium] [fast] • 24% 5h [10:40 AM] • 41% 7d [9/3/26 1:46 AM] • $13.23")
+	assertEqual(t, "usage line", l[1], bar+" [50%] [cache cold] • 1h 12m • (+156 −23) • [90% / 613]")
+	assertEqual(t, "workspace line", l[2], "/nonexistent/project • not a git repo • PR #1234 (pending)")
 }
 
-// With no rate-limit or cost data (API-key users, before the first cost
-// figure) line 1 is the model alone, with no dangling bullet.
-func TestLineLayoutWithoutRateLimits(t *testing.T) {
-	tmp := t.TempDir()
-	lines := renderLines(t, cachePayload(tmp), 0)
-
-	assertEqual(t, "line 1 is the model only", stripANSI(lines[0]), "Test")
-	assertEqual(t, "line 2 is the context bar and cache/out", stripANSI(lines[1]),
-		"■■■■■■■■■■■■■■■■■■■■ [50%] • [90% / 10]")
+// With no optional data each line keeps only the segments that are never
+// omitted, and no separator dangles.
+func TestLineLayoutMinimal(t *testing.T) {
+	l := plainLines(t, render(t))
+	assertEqual(t, "model line", l[0], "Test")
+	assertEqual(t, "usage line", l[1], bar+" [50%] • [90% / 10]")
+	assertEqual(t, "workspace line", l[2], "not a git repo")
 }
 
-// Before the first API call the skeleton keeps the same shape: placeholder
-// windows on line 1, dim bar and placeholder cache/out on line 2.
+// Before the first API call placeholders hold the places data will fill.
 func TestLineLayoutSkeleton(t *testing.T) {
-	tmp := t.TempDir()
-	lines := renderLines(t, uninitPayload(tmp), 0)
-
-	line1, line2 := stripANSI(lines[0]), stripANSI(lines[1])
-	assertEqual(t, "skeleton line 1 holds the rate placeholders", line1, "Test • --% 5h • --% 7d")
-	assertEqual(t, "skeleton line 2 holds the bar and group placeholders", line2,
-		"■■■■■■■■■■■■■■■■■■■■ [--%] • [--% / --]")
+	l := plainLines(t, render(t, noUsage))
+	assertEqual(t, "model line", l[0], "Test • --% 5h • --% 7d")
+	assertEqual(t, "usage line", l[1], bar+" [--%] • [--% / --]")
 }
 
-func TestPreFirstCallSkeleton(t *testing.T) {
-	tmp := t.TempDir()
-	out := stripANSI(run(t, uninitPayload(tmp), 0))
-	assertContains(t, "skeleton shows 5h rate placeholder", out, "--% 5h")
-	assertContains(t, "skeleton shows 7d rate placeholder", out, "--% 7d")
-	assertContains(t, "skeleton shows context placeholder", out, "[--%]")
-	assertNotContains(t, "skeleton drops the token fraction", out, "(--/")
-	assertContains(t, "skeleton shows cache and out placeholders", out, "[--% / --]")
-	assertNotContains(t, "skeleton does not show a zero out count", out, "/ 0]")
+func TestRenderRejectsMalformedJSON(t *testing.T) {
+	if _, err := Render([]byte(`{"model":`), 0); err == nil {
+		t.Error("Render should return an error on malformed JSON, so main prints nothing")
+	}
 }
 
-// The `statusline git <dir>` subcommand keeps its two-line shape, with the sync
-// age still attached to the branch line.
-func TestRenderGitSubcommandKeepsSyncOnBranchLine(t *testing.T) {
-	repo := t.TempDir()
-	gitInit(t, repo)
-	gitCommit(t, repo, "base", nil)
+// The git subcommand keeps the sync age next to the branch, unlike the
+// workspace line.
+func TestRenderGit(t *testing.T) {
+	assertEqual(t, "repository", stripANSI(RenderGit(newRepo(t), 0)), "main • synced 0s ago\nNo pending changes\n")
+	assertEqual(t, "not a repository", RenderGit(t.TempDir(), 0), "not a git repo\n\n")
+	assertEqual(t, "no directory", RenderGit("", 0), "not a git repo\n\n")
 
-	l1, l2 := RenderGit(repo, 0)
-	assertContains(t, "subcommand line 1 keeps branch and sync together", stripANSI(l1), " • synced ")
-	assertContains(t, "subcommand line 2 still carries the change stats", stripANSI(l2), "No pending changes")
+	empty := t.TempDir()
+	gitRun(t, empty, "init", "-q")
+	assertEqual(t, "repository with no commits", stripANSI(RenderGit(empty, 0)), "no commits\nNo pending changes\n")
 }
