@@ -6,14 +6,10 @@ import (
 	"strconv"
 )
 
-// buildModelLine is line 1: the model name with its badges, the rate-limit
-// windows, and the session cost.
 func buildModelLine(in *payload) string {
 	return joinSegments(buildModelName(in), buildRateWindows(in), buildSessionCost(in))
 }
 
-// buildModelName is the model name followed by the [effort] badge (when the
-// model supports effort) and the [fast] badge (when fast mode is on).
 func buildModelName(in *payload) string {
 	s := paint(green, in.Model.DisplayName)
 	if in.Effort.Level != "" {
@@ -31,8 +27,8 @@ type rateLimit struct {
 	window      rateWindow
 }
 
-// rateLimits lists the windows in display order. The 5h window resets within
-// the day, so its reset time needs no date; the 7d one does.
+// rateLimits lists the windows in display order. A 5h window resets within the
+// day, so its reset time needs no date; a 7d one does.
 func rateLimits(in *payload) []rateLimit {
 	return []rateLimit{
 		{"5h", clockLayout, in.RateLimits.FiveHour},
@@ -40,29 +36,27 @@ func rateLimits(in *payload) []rateLimit {
 	}
 }
 
-// buildRateWindows is one segment per reported window. API-key users never
-// get rate data, so they see no windows. Before the first API call nobody has
-// it yet, so "--%" placeholders hold the place.
+// buildRateWindows shows the windows Claude Code reported. API-key users never
+// get rate data, so they see none. Before the first API call nobody has it
+// yet, so placeholders hold the place.
 func buildRateWindows(in *payload) string {
-	limits := rateLimits(in)
-	var segments []string
-	for _, l := range limits {
-		if l.window.UsedPercentage != nil {
-			segments = append(segments, buildRateWindow(l))
-		}
+	var windows, placeholders []string
+	for _, l := range rateLimits(in) {
+		windows = append(windows, buildRateWindow(l))
+		placeholders = append(placeholders, paint(lightGrey, "--% "+l.label))
 	}
-	if len(segments) == 0 && !in.ContextWindow.CurrentUsage.reported() {
-		for _, l := range limits {
-			segments = append(segments, paint(lightGrey, "--% "+l.label))
-		}
+	if s := joinSegments(windows...); s != "" || in.ContextWindow.CurrentUsage.reported() {
+		return s
 	}
-	return joinSegments(segments...)
+	return joinSegments(placeholders...)
 }
 
-// buildRateWindow is "18% 5h", colored by usage, then the reset time in a
-// blue badge when Claude Code sent one. The percentage rounds half to even,
-// as printf "%.0f" did; the context percentage truncates instead.
+// buildRateWindow rounds half to even, as printf "%.0f" did; the context
+// percentage truncates instead.
 func buildRateWindow(l rateLimit) string {
+	if l.window.UsedPercentage == nil {
+		return ""
+	}
 	pct := int(math.RoundToEven(*l.window.UsedPercentage))
 	s := paint(rateLimitColor(pct), strconv.Itoa(pct)+"% "+l.label)
 	if l.window.ResetsAt != nil {

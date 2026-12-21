@@ -8,8 +8,6 @@ import (
 	"time"
 )
 
-// gitSegments are the workspace-line segments read from the repository at a
-// directory. Outside a repository, branch says so and the rest are empty.
 type gitSegments struct {
 	branch, ticket, stats, sync string
 }
@@ -20,7 +18,6 @@ func readGit(cwd string, columns int) gitSegments {
 		return gitSegments{branch: "not a git repo"}
 	}
 	return gitSegments{
-		// Only the displayed name is truncated; ticket detection needs all of it.
 		branch: fitColumns(branch, columns, 4, 15) + gitAheadBehind(cwd),
 		ticket: buildTicketLink(branch),
 		stats:  gitChangeStats(cwd),
@@ -28,9 +25,9 @@ func readGit(cwd string, columns int) gitSegments {
 	}
 }
 
-// runGit runs `git --no-optional-locks -C cwd args...` and returns its stdout
-// and whether it exited 0. --no-optional-locks keeps a status line refresh
-// from racing the user's own git commands for the index lock.
+// runGit returns git's stdout and whether it exited 0. --no-optional-locks
+// keeps a status line refresh from racing the user's own git commands for the
+// index lock.
 func runGit(cwd string, args ...string) (string, bool) {
 	full := append([]string{"--no-optional-locks", "-C", cwd}, args...)
 	out, err := exec.Command("git", full...).Output()
@@ -54,9 +51,8 @@ func gitBranch(cwd string) (string, bool) {
 	return "", ok
 }
 
-// gitAheadBehind is " ↑N ↓M" against the upstream, each count only when
-// non-zero. rev-list fails when there is no upstream, the upstream branch is
-// gone, or HEAD is detached; nothing renders then.
+// gitAheadBehind renders nothing when rev-list fails: no upstream, the upstream
+// branch is gone, or HEAD is detached.
 func gitAheadBehind(cwd string) string {
 	counts, ok := runGit(cwd, "rev-list", "--left-right", "--count", "@{u}...HEAD")
 	fields := strings.Fields(counts)
@@ -76,8 +72,7 @@ func gitAheadBehind(cwd string) string {
 	return s
 }
 
-// gitSyncAge is how long ago HEAD was committed, yellow from one day on. A
-// commit dated ahead of the clock reads as 0s, not a negative age.
+// gitSyncAge clamps at 0s: a commit can be dated ahead of the system clock.
 func gitSyncAge(cwd string) string {
 	out, _ := runGit(cwd, "log", "-1", "--format=%ct")
 	commitTime, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
@@ -100,9 +95,6 @@ func gitSyncAge(cwd string) string {
 	return paint(color, "synced "+ago+" ago")
 }
 
-// gitChangeStats is "Staged:  N • (+I/-D) • Unstaged:  N • (+I/-D)", each half
-// only when it has files, or "No pending changes". Untracked files count as
-// unstaged.
 func gitChangeStats(cwd string) string {
 	porcelain, _ := runGit(cwd, "status", "--porcelain")
 	staged, unstaged := 0, 0
@@ -131,9 +123,6 @@ func gitChangeStats(cwd string) string {
 var insertionRE = regexp.MustCompile(`([0-9]+) insertion`)
 var deletionRE = regexp.MustCompile(`([0-9]+) deletion`)
 
-// changeStat is "Label:  N • (+I/-D)" with line counts from
-// `git diff [diffArgs] --shortstat`, or "" for no files, so a clean side
-// starts no diff.
 func changeStat(cwd, label string, files int, diffArgs ...string) string {
 	if files == 0 {
 		return ""

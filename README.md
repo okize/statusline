@@ -66,7 +66,7 @@ Every segment maps to exactly one producer. Each line is one function that lists
 | `LinesChanged` | — | `buildLinesChanged` | either lines field is absent |
 | `CacheOutPair` | `CacheRate`, `OutputCount` joined by ` / ` | `buildCacheOutPair` | never — `--` placeholders pre-first-call |
 | `LocationTag` | — | `buildLocation` (directory, or the `WorktreeTag` variant) | never |
-| `BranchSegment` | `BranchName`, `AheadBehind` | `readGit` (`gitBranch` + `gitAheadBehind`) | non-repo (replaced by `not a git repo`) |
+| `BranchSegment` | `BranchName`, `AheadBehind` | `readGit` (`gitBranch` + `gitAheadBehind`) | non-repo (replaced by `not a git repo`); a repo with no commits yet |
 | `PRBadge` | `PRNumber`, `ReviewState` | `buildPRBadge` | no open PR |
 | `TicketLink` | — | `buildTicketLink` | no tracker matches the branch, or its org is not set |
 | `ChangeStats` | `StagedStat`, `UnstagedStat` | `gitChangeStats` (`changeStat` per side) | non-repo; a clean tree renders `No pending changes` |
@@ -79,20 +79,7 @@ Two structural rules follow from the vocabulary:
 
 ## Files
 
-A single Go binary: a thin `main.go` that calls into the `internal/statusline` package.
-
-| File | Purpose |
-|------|---------|
-| `main.go` | Entry point (`package main`). Reads stdin/args and `COLUMNS`, calls `statusline.Render`/`RenderGit`, prints the result. |
-| `internal/statusline/statusline.go` | Exported API: `Render` (decodes the payload and stacks the three lines) and `RenderGit` (the two git lines). |
-| `internal/statusline/input.go` | The stdin payload, decoded straight into one struct, and the facts derived from it. |
-| `internal/statusline/model_line.go` | Line 1: model name with effort/fast badges, rate windows, session cost. |
-| `internal/statusline/usage_line.go` | Line 2: context bar with the cache badge, session time, lines changed, cache/out pair. |
-| `internal/statusline/workspace_line.go` | Line 3: location or worktree tag and PR badge, placed among the git segments. |
-| `internal/statusline/git.go` | Line 3's git segments: branch with ahead/behind, change stats, sync age. Shells out to `git`. |
-| `internal/statusline/ticket.go` | Ticket link (currently Shortcut) from the branch name. |
-| `internal/statusline/style.go` | What every segment shares: palette, `joinSegments`, badge shapes, links, width truncation, clock times. |
-| `*_test.go` | Test suite, one test file per source file. Run with `go test ./...`; exits non-zero on failure. |
+A single Go binary: a thin `main.go` that calls into the `internal/statusline` package, which has one file per line (`model_line.go`, `usage_line.go`, `workspace_line.go`). [AGENTS.md](AGENTS.md#architecture) maps every file.
 
 ## Docs
 
